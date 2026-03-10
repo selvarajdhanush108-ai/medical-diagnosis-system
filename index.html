@@ -1,0 +1,843 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MedAssist - Diagnosis Support System</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Font Awesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- SQL.js for In-Memory SQLite -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/sql-wasm.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#f0fdfa',
+                            100: '#ccfbf1',
+                            500: '#14b8a6', // Teal
+                            600: '#0d9488',
+                            700: '#0f766e',
+                            900: '#134e4a',
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        
+        /* Custom scrollbar */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+
+        .nav-item.active {
+            background-color: #f0fdfa;
+            color: #0d9488;
+            border-right: 4px solid #0d9488;
+        }
+        
+        /* Toast animation */
+        @keyframes slideIn {
+            from { transform: translateX(100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        .toast-animate { animation: slideIn 0.3s ease-out forwards; }
+    </style>
+</head>
+<body class="text-slate-800 h-screen overflow-hidden flex flex-col">
+
+    <!-- Loading Screen (While SQLite WASM loads) -->
+    <div id="loading-screen" class="fixed inset-0 bg-slate-900 z-50 flex flex-col items-center justify-center text-white">
+        <i class="fa-solid fa-circle-notch fa-spin text-5xl text-brand-500 mb-4"></i>
+        <h2 class="text-2xl font-semibold">Initializing System</h2>
+        <p class="text-slate-400 mt-2">Loading in-memory SQLite database...</p>
+    </div>
+
+    <!-- Main Application Layout -->
+    <div id="app" class="flex h-full w-full opacity-0 transition-opacity duration-500 hidden">
+        
+        <!-- Sidebar -->
+        <aside class="w-64 bg-white border-r border-slate-200 flex flex-col shadow-sm z-10">
+            <div class="h-16 flex items-center px-6 border-b border-slate-100">
+                <i class="fa-solid fa-staff-snake text-brand-600 text-2xl mr-3"></i>
+                <span class="text-xl font-bold tracking-tight text-slate-800">Med<span class="text-brand-600">Assist</span></span>
+            </div>
+            
+            <nav class="flex-1 py-4">
+                <ul class="space-y-1">
+                    <li>
+                        <button onclick="switchView('dashboard')" id="nav-dashboard" class="nav-item active w-full flex items-center px-6 py-3 text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors">
+                            <i class="fa-solid fa-chart-pie w-6"></i> Dashboard
+                        </button>
+                    </li>
+                    <li>
+                        <button onclick="switchView('patients')" id="nav-patients" class="nav-item w-full flex items-center px-6 py-3 text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors">
+                            <i class="fa-solid fa-users w-6"></i> Patients
+                        </button>
+                    </li>
+                    <li>
+                        <button onclick="switchView('diagnosis')" id="nav-diagnosis" class="nav-item w-full flex items-center px-6 py-3 text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors">
+                            <i class="fa-solid fa-stethoscope w-6"></i> New Diagnosis
+                        </button>
+                    </li>
+                    <li>
+                        <button onclick="switchView('knowledge')" id="nav-knowledge" class="nav-item w-full flex items-center px-6 py-3 text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors">
+                            <i class="fa-solid fa-book-medical w-6"></i> Knowledge Base
+                        </button>
+                    </li>
+                </ul>
+            </nav>
+            
+            <div class="p-4 border-t border-slate-100">
+                <div class="flex items-center space-x-3">
+                    <img src="https://ui-avatars.com/api/?name=Dr+Smith&background=0d9488&color=fff" alt="User" class="w-10 h-10 rounded-full">
+                    <div>
+                        <p class="text-sm font-semibold">Dr. Smith</p>
+                        <p class="text-xs text-slate-500">Lead Physician</p>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="flex-1 flex flex-col h-full bg-slate-50 relative">
+            <!-- Topbar -->
+            <header class="h-16 glass-panel border-b border-slate-200 flex items-center justify-between px-8 z-10 sticky top-0">
+                <h1 id="page-title" class="text-xl font-semibold text-slate-800">Dashboard</h1>
+                <div class="flex items-center space-x-4 text-slate-500">
+                    <span class="text-xs font-medium bg-brand-100 text-brand-700 px-2 py-1 rounded-full"><i class="fa-solid fa-database mr-1"></i> SQLite In-Memory Active</span>
+                    <button class="hover:text-slate-800"><i class="fa-regular fa-bell text-lg"></i></button>
+                </div>
+            </header>
+
+            <!-- Scrollable View Container -->
+            <div class="flex-1 overflow-y-auto p-8" id="view-container">
+                
+                <!-- VIEW: DASHBOARD -->
+                <div id="view-dashboard" class="view-section">
+                    <!-- Stats Row -->
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                        <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-100 flex items-center">
+                            <div class="w-12 h-12 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center text-xl mr-4">
+                                <i class="fa-solid fa-users"></i>
+                            </div>
+                            <div>
+                                <p class="text-sm text-slate-500 font-medium">Total Patients</p>
+                                <p class="text-2xl font-bold text-slate-800" id="stat-patients">0</p>
+                            </div>
+                        </div>
+                        <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-100 flex items-center">
+                            <div class="w-12 h-12 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center text-xl mr-4">
+                                <i class="fa-solid fa-stethoscope"></i>
+                            </div>
+                            <div>
+                                <p class="text-sm text-slate-500 font-medium">Total Diagnoses</p>
+                                <p class="text-2xl font-bold text-slate-800" id="stat-diagnoses">0</p>
+                            </div>
+                        </div>
+                        <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-100 flex items-center">
+                            <div class="w-12 h-12 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center text-xl mr-4">
+                                <i class="fa-solid fa-brain"></i>
+                            </div>
+                            <div>
+                                <p class="text-sm text-slate-500 font-medium">Knowledge Base Rules</p>
+                                <p class="text-2xl font-bold text-slate-800" id="stat-rules">0</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Recent Activity -->
+                    <div class="bg-white rounded-xl shadow-sm border border-slate-100">
+                        <div class="px-6 py-4 border-b border-slate-100 flex justify-between items-center">
+                            <h2 class="text-lg font-semibold text-slate-800">Recent Diagnoses</h2>
+                        </div>
+                        <div class="p-0">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="bg-slate-50 text-slate-500 text-xs uppercase tracking-wider">
+                                        <th class="px-6 py-3 font-medium">Date</th>
+                                        <th class="px-6 py-3 font-medium">Patient</th>
+                                        <th class="px-6 py-3 font-medium">Condition</th>
+                                        <th class="px-6 py-3 font-medium">Severity</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="dashboard-recent-table" class="divide-y divide-slate-100 text-sm">
+                                    <!-- Populated via JS -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- VIEW: PATIENTS -->
+                <div id="view-patients" class="view-section hidden">
+                    <div class="flex justify-between items-center mb-6">
+                        <div class="relative w-64">
+                            <i class="fa-solid fa-search absolute left-3 top-1/2 transform -translate-y-1/2 text-slate-400"></i>
+                            <input type="text" placeholder="Search patients..." class="w-full pl-10 pr-4 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 text-sm">
+                        </div>
+                        <button onclick="openPatientModal()" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-sm flex items-center">
+                            <i class="fa-solid fa-plus mr-2"></i> Add Patient
+                        </button>
+                    </div>
+
+                    <div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="bg-slate-50 text-slate-500 text-xs uppercase tracking-wider">
+                                    <th class="px-6 py-4 font-medium">ID</th>
+                                    <th class="px-6 py-4 font-medium">Name</th>
+                                    <th class="px-6 py-4 font-medium">Age/Gender</th>
+                                    <th class="px-6 py-4 font-medium">Blood Group</th>
+                                    <th class="px-6 py-4 font-medium">Contact</th>
+                                    <th class="px-6 py-4 font-medium text-right">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="patients-table" class="divide-y divide-slate-100 text-sm">
+                                <!-- Populated via JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- VIEW: DIAGNOSIS -->
+                <div id="view-diagnosis" class="view-section hidden max-w-5xl mx-auto">
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                        
+                        <!-- Input Section -->
+                        <div class="bg-white rounded-xl shadow-sm border border-slate-100 p-6">
+                            <h2 class="text-lg font-semibold text-slate-800 mb-6 border-b border-slate-100 pb-2">Symptom Analysis</h2>
+                            
+                            <form id="diagnosis-form" onsubmit="runDiagnosis(event)">
+                                <div class="mb-5">
+                                    <label class="block text-sm font-medium text-slate-700 mb-2">Select Patient</label>
+                                    <select id="diag-patient" required class="w-full px-4 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 text-sm bg-white">
+                                        <option value="">-- Choose Patient --</option>
+                                        <!-- Populated via JS -->
+                                    </select>
+                                </div>
+                                
+                                <div class="mb-5">
+                                    <label class="block text-sm font-medium text-slate-700 mb-2">Reported Symptoms</label>
+                                    <textarea id="diag-symptoms" required rows="4" placeholder="E.g., fever, continuous dry cough, slight headache..." class="w-full px-4 py-3 rounded-lg border border-slate-200 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 text-sm resize-none"></textarea>
+                                    <p class="text-xs text-slate-500 mt-2"><i class="fa-solid fa-circle-info mr-1"></i> Separate symptoms with commas for better accuracy.</p>
+                                </div>
+
+                                <div class="mb-6">
+                                    <label class="block text-sm font-medium text-slate-700 mb-2">Vitals (Optional)</label>
+                                    <div class="grid grid-cols-2 gap-4">
+                                        <div class="relative">
+                                            <input type="number" placeholder="Temperature" class="w-full px-4 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-brand-500 text-sm">
+                                            <span class="absolute right-3 top-2 text-slate-400 text-xs">°F</span>
+                                        </div>
+                                        <div class="relative">
+                                            <input type="text" placeholder="Blood Pressure" class="w-full px-4 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-brand-500 text-sm">
+                                            <span class="absolute right-3 top-2 text-slate-400 text-xs">mmHg</span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <button type="submit" class="w-full bg-slate-800 hover:bg-slate-900 text-white px-4 py-3 rounded-lg text-sm font-medium transition-colors shadow-sm flex items-center justify-center group">
+                                    <i class="fa-solid fa-microchip mr-2 group-hover:text-brand-400 transition-colors"></i> Analyze Symptoms
+                                </button>
+                            </form>
+                        </div>
+
+                        <!-- Results Section -->
+                        <div class="bg-white rounded-xl shadow-sm border border-slate-100 p-0 flex flex-col h-full overflow-hidden">
+                            <div class="px-6 py-4 border-b border-slate-100 bg-slate-50">
+                                <h2 class="text-lg font-semibold text-slate-800">Diagnostic Result</h2>
+                            </div>
+                            
+                            <div id="diag-results-empty" class="flex-1 flex flex-col items-center justify-center p-8 text-slate-400">
+                                <i class="fa-solid fa-notes-medical text-5xl mb-4 opacity-50"></i>
+                                <p class="text-sm">Awaiting symptom data to process.</p>
+                            </div>
+
+                            <div id="diag-results-content" class="flex-1 p-6 hidden overflow-y-auto">
+                                <div id="diag-alert" class="mb-6 p-4 rounded-lg flex items-start">
+                                    <div id="diag-icon" class="mt-0.5 mr-3 text-lg"></div>
+                                    <div>
+                                        <h3 id="diag-condition" class="font-bold text-lg leading-tight"></h3>
+                                        <p id="diag-match" class="text-xs mt-1 opacity-80"></p>
+                                    </div>
+                                </div>
+
+                                <h4 class="text-xs font-bold uppercase text-slate-500 mb-2 tracking-wider">Recommended Action Plan</h4>
+                                <div id="diag-recommendation" class="bg-slate-50 p-4 rounded-lg text-sm text-slate-700 leading-relaxed border border-slate-100">
+                                </div>
+
+                                <h4 class="text-xs font-bold uppercase text-slate-500 mt-6 mb-2 tracking-wider">Database Matches</h4>
+                                <ul id="diag-keywords" class="flex flex-wrap gap-2">
+                                </ul>
+
+                                <div class="mt-8 pt-4 border-t border-slate-100 flex justify-end">
+                                    <button onclick="saveDiagnosis()" id="btn-save-diag" class="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-sm">
+                                        Save to Patient Record
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+
+                <!-- VIEW: KNOWLEDGE BASE -->
+                <div id="view-knowledge" class="view-section hidden">
+                    <div class="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
+                        <div class="px-6 py-4 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
+                            <h2 class="text-lg font-semibold text-slate-800">Diagnostic Rules Data</h2>
+                            <span class="text-xs bg-slate-200 text-slate-600 px-2 py-1 rounded">Read Only View</span>
+                        </div>
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="bg-white text-slate-500 text-xs uppercase tracking-wider border-b border-slate-100">
+                                    <th class="px-6 py-4 font-medium w-1/4">Condition</th>
+                                    <th class="px-6 py-4 font-medium w-1/3">Trigger Keywords</th>
+                                    <th class="px-6 py-4 font-medium w-1/12">Severity</th>
+                                    <th class="px-6 py-4 font-medium">Recommendation</th>
+                                </tr>
+                            </thead>
+                            <tbody id="knowledge-table" class="divide-y divide-slate-100 text-sm">
+                                <!-- Populated via JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+            </div>
+        </main>
+    </div>
+
+    <!-- Modals -->
+    <!-- Add Patient Modal -->
+    <div id="modal-patient" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden opacity-0 transition-opacity">
+        <div class="bg-white rounded-xl shadow-xl w-full max-w-md transform scale-95 transition-transform" id="modal-patient-content">
+            <div class="px-6 py-4 border-b border-slate-100 flex justify-between items-center">
+                <h3 class="text-lg font-bold text-slate-800">Add New Patient</h3>
+                <button onclick="closePatientModal()" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-times text-lg"></i></button>
+            </div>
+            <form id="form-add-patient" onsubmit="savePatient(event)" class="p-6">
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-slate-700 mb-1">Full Name</label>
+                        <input type="text" id="pat-name" required class="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-500 focus:border-brand-500 text-sm">
+                    </div>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Age</label>
+                            <input type="number" id="pat-age" required min="0" class="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-500 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Gender</label>
+                            <select id="pat-gender" required class="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-500 text-sm bg-white">
+                                <option value="Male">Male</option>
+                                <option value="Female">Female</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Blood Group</label>
+                            <select id="pat-blood" class="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-500 text-sm bg-white">
+                                <option value="O+">O+</option> <option value="O-">O-</option>
+                                <option value="A+">A+</option> <option value="A-">A-</option>
+                                <option value="B+">B+</option> <option value="B-">B-</option>
+                                <option value="AB+">AB+</option> <option value="AB-">AB-</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Phone Contact</label>
+                            <input type="text" id="pat-contact" required class="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-brand-500 text-sm">
+                        </div>
+                    </div>
+                </div>
+                <div class="mt-8 flex justify-end space-x-3">
+                    <button type="button" onclick="closePatientModal()" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-md transition-colors">Cancel</button>
+                    <button type="submit" class="px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-md shadow-sm transition-colors">Save Patient</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-3"></div>
+
+    <script>
+        // --- GLOBAL STATE ---
+        let db = null;
+        let currentDiagnosisResult = null;
+
+        // --- SQLITE INITIALIZATION & SEEDING ---
+        async function initApp() {
+            try {
+                // Initialize sql.js WebAssembly
+                const SQL = await initSqlJs({
+                    locateFile: file => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/${file}`
+                });
+                
+                // Create an in-memory database
+                db = new SQL.Database();
+                
+                setupDatabase();
+                seedData();
+                
+                // UI Transitions
+                document.getElementById('loading-screen').style.display = 'none';
+                const appElem = document.getElementById('app');
+                appElem.classList.remove('hidden');
+                setTimeout(() => appElem.classList.remove('opacity-0'), 50);
+
+                // Initial Render
+                refreshAllData();
+
+            } catch (err) {
+                console.error("Failed to initialize SQLite", err);
+                document.getElementById('loading-screen').innerHTML = `
+                    <i class="fa-solid fa-triangle-exclamation text-5xl text-red-500 mb-4"></i>
+                    <h2 class="text-2xl font-semibold">System Error</h2>
+                    <p class="text-slate-400 mt-2 text-center max-w-md">Failed to load the local database module. Please ensure you have an active internet connection to fetch the WebAssembly file.</p>
+                `;
+            }
+        }
+
+        function setupDatabase() {
+            // Create schemas
+            db.run(`
+                CREATE TABLE patients (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    age INTEGER,
+                    gender TEXT,
+                    blood_group TEXT,
+                    contact TEXT,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                );
+            `);
+
+            db.run(`
+                CREATE TABLE diagnoses (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    patient_id INTEGER,
+                    symptoms TEXT,
+                    condition TEXT,
+                    severity TEXT,
+                    recommendation TEXT,
+                    date DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(patient_id) REFERENCES patients(id)
+                );
+            `);
+
+            db.run(`
+                CREATE TABLE knowledge_base (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    condition TEXT,
+                    keywords TEXT,
+                    severity TEXT,
+                    recommendation TEXT
+                );
+            `);
+        }
+
+        function seedData() {
+            // Seed Knowledge Base
+            const rules = [
+                ["Viral Influenza", "fever, cough, fatigue, chills, body ache, sore throat", "Moderate", "Prescribe Antipyretics (Paracetamol). Recommend complete bed rest, high fluid intake. Monitor temperature."],
+                ["Acute Bronchitis", "cough, mucus, shortness of breath, chest discomfort, fatigue", "Moderate", "Recommend rest, humidifier use, and fluids. If bacterial suspected, prescribe antibiotics. Inhaler if wheezing occurs."],
+                ["Migraine", "headache, throbbing, nausea, light sensitivity, sound sensitivity", "Mild", "Rest in a dark, quiet room. Prescribe NSAIDs or specific triptans depending on patient history."],
+                ["Gastroenteritis", "diarrhea, vomiting, nausea, stomach cramp, fever", "Moderate", "Primary focus on oral rehydration therapy (ORT). Anti-emetics if vomiting is severe. Advise bland diet (BRAT)."],
+                ["Hypertensive Crisis", "severe headache, chest pain, shortness of breath, nosebleed, dizziness", "Critical", "EMERGENCY: Immediate administration of IV antihypertensives. Continuous cardiac and BP monitoring required."],
+                ["Type 2 Diabetes (Suspected)", "frequent urination, excessive thirst, extreme hunger, unexplained weight loss, blurred vision", "Moderate", "Order comprehensive metabolic panel, HbA1c, and fasting blood glucose. Advise dietary consultation."],
+                ["Myocardial Infarction (Heart Attack)", "chest pain, radiating arm pain, jaw pain, shortness of breath, cold sweat", "Critical", "EMERGENCY: Administer Aspirin 300mg immediately. Activate EMS/Code Blue. Prepare for ECG and oxygen therapy."],
+                ["Anemia", "fatigue, weakness, pale skin, cold hands, dizziness", "Mild", "Order CBC (Complete Blood Count) to check hemoglobin. Recommend iron-rich diet and potential oral iron supplements."]
+            ];
+
+            const insertRule = db.prepare("INSERT INTO knowledge_base (condition, keywords, severity, recommendation) VALUES (?, ?, ?, ?)");
+            rules.forEach(r => insertRule.run(r));
+            insertRule.free();
+
+            // Seed initial patients
+            db.run(`INSERT INTO patients (name, age, gender, blood_group, contact) VALUES 
+                ('John Doe', 45, 'Male', 'O+', '555-0101'),
+                ('Sarah Jenkins', 32, 'Female', 'A-', '555-0202'),
+                ('Robert Vance', 58, 'Male', 'B+', '555-0303')
+            `);
+
+            // Seed one past diagnosis
+            db.run(`INSERT INTO diagnoses (patient_id, symptoms, condition, severity, recommendation, date) VALUES 
+                (1, 'mild headache, nausea', 'Migraine', 'Mild', 'Rest in dark room, prescribed NSAIDs.', date('now', '-1 day'))
+            `);
+        }
+
+        // --- DATABASE HELPERS ---
+        function executeQuery(sql, params = []) {
+            const stmt = db.prepare(sql);
+            stmt.bind(params);
+            const results = [];
+            while(stmt.step()) {
+                results.push(stmt.getAsObject());
+            }
+            stmt.free();
+            return results;
+        }
+
+        // --- UI RENDER LOGIC ---
+        function refreshAllData() {
+            renderDashboard();
+            renderPatients();
+            renderPatientDropdown();
+            renderKnowledgeBase();
+        }
+
+        function renderDashboard() {
+            const patientsCount = executeQuery("SELECT COUNT(*) as cnt FROM patients")[0].cnt;
+            const diagnosisCount = executeQuery("SELECT COUNT(*) as cnt FROM diagnoses")[0].cnt;
+            const rulesCount = executeQuery("SELECT COUNT(*) as cnt FROM knowledge_base")[0].cnt;
+
+            document.getElementById('stat-patients').innerText = patientsCount;
+            document.getElementById('stat-diagnoses').innerText = diagnosisCount;
+            document.getElementById('stat-rules').innerText = rulesCount;
+
+            const recent = executeQuery(`
+                SELECT d.date, p.name as patient_name, d.condition, d.severity 
+                FROM diagnoses d 
+                JOIN patients p ON d.patient_id = p.id 
+                ORDER BY d.date DESC LIMIT 5
+            `);
+
+            const tbody = document.getElementById('dashboard-recent-table');
+            tbody.innerHTML = '';
+            
+            if (recent.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="4" class="px-6 py-4 text-center text-slate-400">No recent diagnoses found.</td></tr>`;
+                return;
+            }
+
+            recent.forEach(r => {
+                const badgeClass = getSeverityBadgeClass(r.severity);
+                tbody.innerHTML += `
+                    <tr class="hover:bg-slate-50">
+                        <td class="px-6 py-4 whitespace-nowrap text-slate-500">${new Date(r.date).toLocaleDateString()}</td>
+                        <td class="px-6 py-4 font-medium text-slate-800">${r.patient_name}</td>
+                        <td class="px-6 py-4">${r.condition}</td>
+                        <td class="px-6 py-4"><span class="${badgeClass}">${r.severity}</span></td>
+                    </tr>
+                `;
+            });
+        }
+
+        function renderPatients() {
+            const patients = executeQuery("SELECT * FROM patients ORDER BY id DESC");
+            const tbody = document.getElementById('patients-table');
+            tbody.innerHTML = '';
+            
+            if (patients.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="6" class="px-6 py-8 text-center text-slate-400">No patients registered yet.</td></tr>`;
+                return;
+            }
+
+            patients.forEach(p => {
+                tbody.innerHTML += `
+                    <tr class="hover:bg-slate-50">
+                        <td class="px-6 py-4 text-slate-500">#${p.id.toString().padStart(4, '0')}</td>
+                        <td class="px-6 py-4 font-medium text-slate-800 flex items-center">
+                            <div class="w-8 h-8 rounded-full bg-brand-100 text-brand-600 flex items-center justify-center font-bold mr-3 text-xs">
+                                ${p.name.charAt(0)}
+                            </div>
+                            ${p.name}
+                        </td>
+                        <td class="px-6 py-4 text-slate-600">${p.age} / ${p.gender}</td>
+                        <td class="px-6 py-4"><span class="px-2 py-1 bg-red-50 text-red-600 rounded text-xs font-bold">${p.blood_group}</span></td>
+                        <td class="px-6 py-4 text-slate-600">${p.contact}</td>
+                        <td class="px-6 py-4 text-right">
+                            <button onclick="quickDiagnose(${p.id})" class="text-brand-600 hover:text-brand-800 text-sm font-medium">Diagnose</button>
+                        </td>
+                    </tr>
+                `;
+            });
+        }
+
+        function renderPatientDropdown() {
+            const patients = executeQuery("SELECT id, name FROM patients ORDER BY name ASC");
+            const select = document.getElementById('diag-patient');
+            select.innerHTML = '<option value="">-- Choose Patient --</option>';
+            patients.forEach(p => {
+                select.innerHTML += `<option value="${p.id}">${p.name} (ID: #${p.id})</option>`;
+            });
+        }
+
+        function renderKnowledgeBase() {
+            const rules = executeQuery("SELECT * FROM knowledge_base ORDER BY condition ASC");
+            const tbody = document.getElementById('knowledge-table');
+            tbody.innerHTML = '';
+            rules.forEach(r => {
+                const badgeClass = getSeverityBadgeClass(r.severity);
+                tbody.innerHTML += `
+                    <tr class="hover:bg-slate-50">
+                        <td class="px-6 py-4 font-medium text-slate-800">${r.condition}</td>
+                        <td class="px-6 py-4 text-slate-500 text-xs leading-relaxed">${r.keywords.split(',').map(k=>`<span class="inline-block bg-slate-100 px-1 py-0.5 rounded mr-1 mb-1 border border-slate-200">${k.trim()}</span>`).join('')}</td>
+                        <td class="px-6 py-4"><span class="${badgeClass}">${r.severity}</span></td>
+                        <td class="px-6 py-4 text-slate-600 text-xs">${r.recommendation}</td>
+                    </tr>
+                `;
+            });
+        }
+
+        // --- BUSINESS LOGIC ---
+
+        function savePatient(e) {
+            e.preventDefault();
+            const name = document.getElementById('pat-name').value;
+            const age = document.getElementById('pat-age').value;
+            const gender = document.getElementById('pat-gender').value;
+            const blood = document.getElementById('pat-blood').value;
+            const contact = document.getElementById('pat-contact').value;
+
+            db.run(`INSERT INTO patients (name, age, gender, blood_group, contact) VALUES (?, ?, ?, ?, ?)`, 
+                   [name, age, gender, blood, contact]);
+            
+            closePatientModal();
+            refreshAllData();
+            showToast('Patient added successfully!', 'success');
+        }
+
+        function runDiagnosis(e) {
+            e.preventDefault();
+            const inputSymptomsStr = document.getElementById('diag-symptoms').value.toLowerCase();
+            const inputSymptoms = inputSymptomsStr.split(',').map(s => s.trim()).filter(s => s.length > 0);
+            
+            if (inputSymptoms.length === 0) return;
+
+            // Load KB
+            const kb = executeQuery("SELECT * FROM knowledge_base");
+            
+            let bestMatch = null;
+            let highestScore = 0;
+            let matchedWords = [];
+
+            // Very simple diagnostic algorithm: Count matching keywords
+            kb.forEach(rule => {
+                const ruleKeywords = rule.keywords.toLowerCase().split(',').map(k => k.trim());
+                let score = 0;
+                let currentMatches = [];
+
+                inputSymptoms.forEach(inputSymp => {
+                    ruleKeywords.forEach(rk => {
+                        // Substring match
+                        if (inputSymp.includes(rk) || rk.includes(inputSymp)) {
+                            score++;
+                            if (!currentMatches.includes(rk)) currentMatches.push(rk);
+                        }
+                    });
+                });
+
+                // Weight score by percentage of rule fulfilled (simple heuristic)
+                const accuracy = score / ruleKeywords.length;
+                const finalScore = score + accuracy; 
+
+                if (finalScore > highestScore && score > 0) {
+                    highestScore = finalScore;
+                    bestMatch = rule;
+                    matchedWords = currentMatches;
+                }
+            });
+
+            const emptyState = document.getElementById('diag-results-empty');
+            const contentState = document.getElementById('diag-results-content');
+            
+            emptyState.classList.add('hidden');
+            contentState.classList.remove('hidden');
+
+            if (bestMatch) {
+                currentDiagnosisResult = {
+                    patient_id: document.getElementById('diag-patient').value,
+                    symptoms: document.getElementById('diag-symptoms').value,
+                    condition: bestMatch.condition,
+                    severity: bestMatch.severity,
+                    recommendation: bestMatch.recommendation
+                };
+
+                // Update UI Result Box
+                const alertBox = document.getElementById('diag-alert');
+                const iconBox = document.getElementById('diag-icon');
+                
+                // Color coding based on severity
+                alertBox.className = 'mb-6 p-4 rounded-lg flex items-start border ' + getAlertBoxClass(bestMatch.severity);
+                iconBox.innerHTML = getSeverityIcon(bestMatch.severity);
+                
+                document.getElementById('diag-condition').innerText = bestMatch.condition;
+                document.getElementById('diag-match').innerText = `Confidence match based on ${matchedWords.length} key indicators.`;
+                document.getElementById('diag-recommendation').innerText = bestMatch.recommendation;
+                
+                document.getElementById('diag-keywords').innerHTML = matchedWords.map(w => 
+                    `<li class="bg-brand-50 text-brand-700 border border-brand-200 text-xs px-2 py-1 rounded-md capitalize">${w}</li>`
+                ).join('');
+
+                document.getElementById('btn-save-diag').disabled = false;
+                document.getElementById('btn-save-diag').classList.remove('opacity-50', 'cursor-not-allowed');
+
+            } else {
+                currentDiagnosisResult = null;
+                document.getElementById('diag-alert').className = 'mb-6 p-4 rounded-lg flex items-start border bg-slate-50 border-slate-200 text-slate-700';
+                document.getElementById('diag-icon').innerHTML = '<i class="fa-solid fa-circle-question text-slate-400"></i>';
+                document.getElementById('diag-condition').innerText = "Inconclusive Result";
+                document.getElementById('diag-match').innerText = "Symptoms do not closely match known database patterns.";
+                document.getElementById('diag-recommendation').innerText = "Recommend comprehensive physical examination and ordering broad-spectrum laboratory tests. Monitor patient closely.";
+                document.getElementById('diag-keywords').innerHTML = '';
+                
+                // Allow saving as inconclusive
+                 currentDiagnosisResult = {
+                    patient_id: document.getElementById('diag-patient').value,
+                    symptoms: document.getElementById('diag-symptoms').value,
+                    condition: "Inconclusive (Needs manual review)",
+                    severity: "Unknown",
+                    recommendation: "Needs comprehensive physical examination."
+                };
+            }
+        }
+
+        function saveDiagnosis() {
+            if (!currentDiagnosisResult) return;
+            
+            db.run(`INSERT INTO diagnoses (patient_id, symptoms, condition, severity, recommendation) VALUES (?, ?, ?, ?, ?)`, [
+                currentDiagnosisResult.patient_id,
+                currentDiagnosisResult.symptoms,
+                currentDiagnosisResult.condition,
+                currentDiagnosisResult.severity,
+                currentDiagnosisResult.recommendation
+            ]);
+
+            showToast('Diagnosis saved to patient history.', 'success');
+            refreshAllData();
+            
+            // Reset form
+            document.getElementById('diagnosis-form').reset();
+            document.getElementById('diag-results-empty').classList.remove('hidden');
+            document.getElementById('diag-results-content').classList.add('hidden');
+            currentDiagnosisResult = null;
+        }
+
+        function quickDiagnose(patientId) {
+            switchView('diagnosis');
+            document.getElementById('diag-patient').value = patientId;
+            document.getElementById('diag-symptoms').focus();
+        }
+
+        // --- UI UTILS & NAVIGATION ---
+        function switchView(viewId) {
+            // Update Nav styling
+            document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active', 'bg-f0fdfa', 'border-r-[4px]'));
+            document.getElementById('nav-' + viewId).classList.add('active');
+
+            // Update Title
+            const titles = {
+                'dashboard': 'System Dashboard',
+                'patients': 'Patient Directory',
+                'diagnosis': 'Symptom Analysis & Diagnosis',
+                'knowledge': 'Clinical Knowledge Base'
+            };
+            document.getElementById('page-title').innerText = titles[viewId];
+
+            // Hide all, show target
+            document.querySelectorAll('.view-section').forEach(el => el.classList.add('hidden'));
+            document.getElementById('view-' + viewId).classList.remove('hidden');
+        }
+
+        function openPatientModal() {
+            const modal = document.getElementById('modal-patient');
+            const content = document.getElementById('modal-patient-content');
+            modal.classList.remove('hidden');
+            // Trigger reflow
+            void modal.offsetWidth;
+            modal.classList.remove('opacity-0');
+            content.classList.remove('scale-95');
+        }
+
+        function closePatientModal() {
+            const modal = document.getElementById('modal-patient');
+            const content = document.getElementById('modal-patient-content');
+            modal.classList.add('opacity-0');
+            content.classList.add('scale-95');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+                document.getElementById('form-add-patient').reset();
+            }, 300);
+        }
+
+        function getSeverityBadgeClass(severity) {
+            const base = "px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide border ";
+            switch(severity.toLowerCase()) {
+                case 'critical': return base + "bg-red-50 text-red-600 border-red-200";
+                case 'moderate': return base + "bg-orange-50 text-orange-600 border-orange-200";
+                case 'mild': return base + "bg-blue-50 text-blue-600 border-blue-200";
+                default: return base + "bg-slate-50 text-slate-600 border-slate-200";
+            }
+        }
+
+        function getAlertBoxClass(severity) {
+            switch(severity.toLowerCase()) {
+                case 'critical': return "bg-red-50 text-red-900 border-red-200";
+                case 'moderate': return "bg-orange-50 text-orange-900 border-orange-200";
+                case 'mild': return "bg-blue-50 text-blue-900 border-blue-200";
+                default: return "bg-slate-50 text-slate-900 border-slate-200";
+            }
+        }
+
+        function getSeverityIcon(severity) {
+            switch(severity.toLowerCase()) {
+                case 'critical': return '<i class="fa-solid fa-triangle-exclamation text-red-500"></i>';
+                case 'moderate': return '<i class="fa-solid fa-circle-exclamation text-orange-500"></i>';
+                case 'mild': return '<i class="fa-solid fa-circle-info text-blue-500"></i>';
+                default: return '<i class="fa-solid fa-clipboard-check text-slate-500"></i>';
+            }
+        }
+
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = `toast-animate flex items-center p-4 bg-white rounded-lg shadow-lg border-l-4 ${type === 'success' ? 'border-brand-500' : 'border-red-500'} text-slate-800 text-sm font-medium w-72`;
+            toast.innerHTML = `
+                <div class="mr-3 ${type === 'success' ? 'text-brand-500' : 'text-red-500'}">
+                    <i class="fa-solid ${type === 'success' ? 'fa-circle-check' : 'fa-circle-xmark'} text-xl"></i>
+                </div>
+                <div>${message}</div>
+            `;
+            container.appendChild(toast);
+            
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateX(100%)';
+                toast.style.transition = 'all 0.3s ease';
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        // Bootstrap App
+        window.addEventListener('DOMContentLoaded', initApp);
+
+    </script>
+</body>
+</html>
